@@ -1930,7 +1930,7 @@ void CClient::Event_TalkUNICODE()
 
 	TCHAR szText[MAX_TALK_BUFFER];
 	int iLen = CvtNUNICODEToSystem( szText, m_bin.TalkUNICODE.m_utext, sizeof( szText ));
-	if ( iLen <= 0 || ChkStrn((char*)m_bin.TalkUNICODE.m_utext, "\n\r", iLen))
+	if ( iLen <= 0 )
 		return;
 
 	m_bin.TalkUNICODE.m_utext[ iLen ] = '\0';
@@ -2023,7 +2023,7 @@ void CClient::Event_SetName( CObjUID uid )
 	if ( g_Serv.IsObscene( m_bin.CharName.m_name ))
 		return;
 
-	if (ChkStr((char*)&pChar[0], "\n\r[]@\\^£$%&=#§*<>|1234567890,.-;:_/\"!?()°+ηςΰωθιμ"))
+	if (ChkStr((char*)&pChar[0], "\n\r[]@\\^Β£$%&=#Β§*<>|1234567890,.-;:_/\"!?()Β°+Γ§Γ²Γ ΓΉΓ¨Γ©Γ¬"))
 		return;
 
 	//name must not contain any unwanted spaces

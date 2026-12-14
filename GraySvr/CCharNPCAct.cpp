@@ -1609,6 +1609,32 @@ bool CChar::NPC_Act_Follow( bool fFlee, int maxDistance, bool forceDistance )
 		Skill_Start( SKILL_NONE );
 		return( false );
 	}
+	// ★ 宠物跟随被卡住时：距离主人超过 12 格就直接瞬移到主人身边 (2026-12-14)
+	if ( ! fFlee && IsStat( STATF_Pet ))
+	{
+		CChar * pOwner = NPC_GetOwner();
+		if ( pOwner != NULL && pOwner == pChar &&
+			GetTopPoint().GetDist( pOwner->GetTopPoint()) > 12 )
+		{
+			CPointMap ptOwner = pOwner->GetTopPoint();
+			CPointMap ptDest = ptOwner;
+			WORD wCan = GetMoveBlockFlags();
+			for ( int i = 0; i < DIR_QTY; i++ )
+			{
+				CPointMap ptTest = ptOwner;
+				ptTest.Move( (DIR_TYPE) i );
+				WORD wBlock = wCan;
+				ptTest.m_z = g_World.GetHeight( ptTest, wBlock, ptTest.GetRegion( REGION_TYPE_MULTI ));
+				if ( ! ( wBlock &~ wCan ))
+				{
+					ptDest = ptTest;
+					break;
+				}
+			}
+			Spell_Teleport( ptDest, false, false, ITEMID_NOTHING );
+			return( true );
+		}
+	}
 
 	// Have to be able to see target to follow.
 	if ( CanSee( pChar ))

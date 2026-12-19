@@ -1733,25 +1733,35 @@ bool CChar::NPC_FightCast( CChar * pChar )
 	CItem * pSpellbook = GetSpellbook();
 	SPELL_TYPE spell;
 
-	for ( int i = GetRandVal( imaxspell ); 1; i++ )
+	if ( pSpellbook )
 	{
-		if ( i >= imaxspell )	// didn't find a spell.
-			return( false );
-
-		spell = (SPELL_TYPE) i;
-		const CSpellDef * pDef = g_Serv.m_SpellDefs[i];
-		if ( pSpellbook )
+		// 2026-12-20: pick a random castable spell from the spellbook (uniform).
+		SPELL_TYPE candidates[SPELL_BASE_QTY];
+		int iCandidates = 0;
+		for ( int i = 1; i < imaxspell; i++ )
 		{
-			if ( ! pSpellbook->IsSpellInBook(spell))
+			spell = (SPELL_TYPE) i;
+			if ( ! pSpellbook->IsSpellInBook( spell ))
 				continue;
 
-			if ( ! pDef->IsSpellType( SPELLFLAG_HARM ))
-			{
-				// Heal, enhance myself, help friends or dispel conjured creatures.
-			}
+			if ( ! Spell_CanCast( spell, true, this, false ))
+				continue;
+
+			candidates[iCandidates++] = spell;
 		}
-		else
+		if ( iCandidates <= 0 )
+			return( false );
+		spell = candidates[GetRandVal( iCandidates )];
+	}
+	else
+	{
+		for ( int i = GetRandVal( imaxspell ); 1; i++ )
 		{
+			if ( i >= imaxspell )	// didn't find a spell.
+				return( false );
+
+			spell = (SPELL_TYPE) i;
+			const CSpellDef * pDef = g_Serv.m_SpellDefs[i];
 			if ( ! pDef->IsSpellType( SPELLFLAG_HARM ))
 				continue;
 
@@ -1762,12 +1772,12 @@ bool CChar::NPC_FightCast( CChar * pChar )
 			// less chance for field spells as well
 			if ( pDef->IsSpellType( SPELLFLAG_FIELD ) && GetRandVal( 4 ))
 				continue;
+
+			if ( ! Spell_CanCast( spell, true, this, false ))
+				continue;
+
+			break;	// I like this spell.
 		}
-
-		if ( ! Spell_CanCast( spell, true, this, false ))
-			continue;
-
-		break;	// I like this spell.
 	}
 
 	// KRJ - give us some distance

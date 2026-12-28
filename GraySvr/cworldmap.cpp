@@ -336,6 +336,11 @@ signed char CWorld::GetHeight( const CPointBase & pt, WORD & wBlockFlags, const 
 			( wBlockFlags & CAN_I_DOOR ))
 			continue;	// ghosts pass thru doors.
 
+		// walk13: chars with CAN_C_PASSITEM ignore all dynamic item blocking.
+		// Static objects, houses and terrain are still handled below/above.
+		if ( wBlockFlags & CAN_C_PASSITEM )
+			continue;
+
 		signed char ztop = pItem->GetTopZ() + pItem->m_pDef->GetHeight();
 		if ( ztop < ztry )
 			continue;	// under something else. (ignore it)

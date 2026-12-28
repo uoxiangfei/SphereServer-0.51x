@@ -284,6 +284,7 @@ public:
 #define CAN_C_FEMALE		0x0800	// It is female by nature.
 #define CAN_C_NONHUMANOID	0x1000	// Body type for combat messages.
 #define CAN_C_RUN			0x2000	// Can run (not needed if they can fly)
+#define CAN_C_PASSITEM		0x4000	// walk13: Can walk through dynamic items. (tables, chairs, fields)
 //#define CAN_C_NOCORPSE		0x2000	// Will not leave a corpse.
 
 #define CAN_TRIGGER			0x8000	// This item has OnTrigger stuff in the GRAYITEM.SCP or GRAYCHAR.SCP

@@ -361,6 +361,7 @@ enum
 	CT_ICON,
 	CT_ID,
 	CT_MAXFOOD,
+	CT_PASSITEM,
 	CT_RESOURCES,
 	CT_SOUND,
 	CT_STR,
@@ -380,6 +381,7 @@ const TCHAR * CCharBase::sm_KeyTable[] =
 	"ICON",
 	"ID",
 	"MAXFOOD",
+	"PASSITEM",
 	"RESOURCES",
 	"SOUND",
 	"STR",
@@ -421,6 +423,9 @@ bool CCharBase::r_WriteVal( const TCHAR * pKey, CGString & sVal, CTextConsole * 
 		break;
 	case CT_MAXFOOD:
 		sVal.FormatVal( m_MaxFood );
+		break;
+	case CT_PASSITEM:
+		sVal.FormatVal(( m_Can & CAN_C_PASSITEM ) ? 1 : 0 );
 		break;
 	case CT_RESOURCES:
 		sVal = m_sCorpseResources;
@@ -482,6 +487,12 @@ bool CCharBase::r_LoadVal( CScript & s )
 		return SetDispID( (CREID_TYPE) s.GetArgHex());
 	case CT_MAXFOOD:
 		m_MaxFood = s.GetArgVal();
+		break;
+	case CT_PASSITEM:
+		if ( s.GetArgVal())
+			m_Can |= CAN_C_PASSITEM;
+		else
+			m_Can &= ~CAN_C_PASSITEM;
 		break;
 	case CT_RESOURCES:
 		m_sCorpseResources = s.GetArgStr();

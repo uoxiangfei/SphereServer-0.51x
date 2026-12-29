@@ -330,7 +330,22 @@ CSector * CPointBase::GetSector() const
 	// Get the world Sector we are in.
 	ASSERT(	m_x >= 0 && m_x < UO_SIZE_X );
 	ASSERT(	m_y >= 0 && m_y < UO_SIZE_Y );
-	return( & ( g_World.m_Sectors[ (( m_y / SECTOR_SIZE_Y ) * SECTOR_COLS ) + ( m_x / SECTOR_SIZE_X ) ] ));
+	// walk14: the ASSERTs above are gone in Release, and this used to index
+	// m_Sectors with whatever x/y arrived (array overrun + garbage pointer).
+	// Clamp instead of returning NULL so every existing caller still gets a
+	// usable sector; "is this point legal" is decided by
+	// CWorld::CheckStandableTerrain, not here.
+	int x = m_x;
+	int y = m_y;
+	if ( x < 0 )
+		x = 0;
+	else if ( x >= UO_SIZE_X )
+		x = UO_SIZE_X - 1;
+	if ( y < 0 )
+		y = 0;
+	else if ( y >= UO_SIZE_Y )
+		y = UO_SIZE_Y - 1;
+	return( & ( g_World.m_Sectors[ (( y / SECTOR_SIZE_Y ) * SECTOR_COLS ) + ( x / SECTOR_SIZE_X ) ] ));
 }
 
 CRegionBase * CPointBase::GetRegion( UINT dwType ) const

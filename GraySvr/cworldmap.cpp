@@ -215,9 +215,24 @@ signed char CWorld::GetHeight( const CPointBase & pt, WORD & wBlockFlags, const 
 	// Height of statics at/above given coordinates
 	// do gravity here for the z.
 
+	// walk14: never reach the sector array, the block cache or the mul data
+	// with a coordinate that is off the map. -UO_SIZE_Z is the "no height
+	// here" value this function already returns, so every caller keeps its
+	// old behaviour instead of dereferencing rubbish.
+	if ( ! pt.IsValid())
+	{
+		wBlockFlags = CAN_I_BLOCK;
+		return( -UO_SIZE_Z );
+	}
+
 	WORD wBlockRes = 0;
 	const CGrayMapBlock * pMapBlock = GetMapBlock( pt );
 	ASSERT(pMapBlock);
+	if ( pMapBlock == NULL )	// walk14: belt and braces, must not happen
+	{
+		wBlockFlags = CAN_I_BLOCK;
+		return( -UO_SIZE_Z );
+	}
 
 	int iQty = pMapBlock->GetStaticQty();
 	if ( iQty )  // no static items here.
@@ -579,3 +594,212 @@ CPointMap CWorld::GetRegionPoint( const TCHAR * pCmd ) const // Decode a telepor
 	return( pt );
 }
 
+////////////////////////////////////////////////////////////////
+// walk14: terrain legality guard.
+//
+// "May somebody stand here ?" used to be answered in three unrelated places:
+// GetMoveBlockFlags() in CheckValidMove (a GM returns 0xFFFF, which switches
+// every flag test below it off), the terrain test inside GetHeight (short
+// circuited as soon as a static on the tile lifts ztry above the old z) and
+// GetRegion (rectangle only). The teleport commands asked none of them. This is
+// the single decision point, so walking and teleporting cannot disagree.
+
+const TCHAR g_szGuardTerrainMsgTele[] =
+	"\344\274\240\351\200\201\345\244\261\350\264\245\357\274\232\347\233\256\346\240\207\344\275\215\347\275\256\344\270\215\345\217\257\347\253\231\347\253\213\357\274\214\345\267\262\347\225\231"
+	"\345\234\250\345\216\237\345\234\260\343\200\202";
+
+const TCHAR g_szGuardTerrainMsgRescue[] =
+	"\344\275\240\345\267\262\350\242\253\347\247\273\345\207\272\351\235\236\346\263\225\345\214\272\345\237\237\357\274\214\350\247\222\350\211\262\344\275\215\347\275\256\345\267\262\344\277\256"
+	"\346\255\243\343\200\202";
+
+static bool GuardTerrainTerrainOk( const CPointBase & pt )	// cheap part: rectangle + tiledata only
+{
+	// No GetHeight and no world item search, so this is safe to call on every
+	// step: one map block lookup.
+	if ( ! pt.IsValid() || ! pt.IsCharValid())
+		return( false );
+	const CUOMapMeter * pMeter = g_World.GetMapMeter( CPointMap( pt.m_x, pt.m_y, pt.m_z ));
+	if ( pMeter == NULL )
+		return( false );
+	if ( pMeter->m_wTerrainIndex == TERRAIN_NULL || pMeter->m_wTerrainIndex == TERRAIN_UNUSED )
+		return( false );
+	return( true );
+}
+
+static void GuardTerrainCharName( const CChar * pChar, char * pszOut, int iLen )
+{
+	// guard_terrain.log is UTF-8, char names are not.
+	if ( pszOut == NULL || iLen <= 0 )
+		return;
+	pszOut[0] = 0;
+	if ( pChar == NULL )
+	{
+		strcpy( pszOut, "-" );
+		return;
+	}
+	const TCHAR * pszName = pChar->GetName();
+	if ( pszName == NULL || pszName[0] == 0 )
+	{
+		strcpy( pszOut, "-" );
+		return;
+	}
+#ifndef _UNICODE
+	wchar_t wszName[128];
+	if ( MultiByteToWideChar( CP_ACP, 0, pszName, -1, wszName, 128 ) > 0 )
+		WideCharToMultiByte( CP_UTF8, 0, wszName, -1, pszOut, iLen, NULL, NULL );
+#else
+	WideCharToMultiByte( CP_UTF8, 0, pszName, -1, pszOut, iLen, NULL, NULL );
+#endif
+	if ( pszOut[0] == 0 )
+		strcpy( pszOut, "-" );
+}
+
+void GuardTerrainLog( const char * pszKind, const char * pszReason, const CPointBase & ptFrom, const CPointBase & ptTo, const CChar * pChar )
+{
+	// guard_terrain.log, in the server working dir. Append only: sphere*.log,
+	// guard_seed.log and guard_walk.log are not touched.
+	FILE * fp = fopen( "guard_terrain.log", "a" );
+	if ( fp == NULL )
+		return;
+	SYSTEMTIME st;
+	GetLocalTime( &st );
+	char szName[160];
+	GuardTerrainCharName( pChar, szName, sizeof( szName ));
+	fprintf( fp, "[%04d-%02d-%02d %02d:%02d:%02d] reject=%s reason=%s from=%d,%d,%d to=%d,%d,%d name=%s\n",
+		st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
+		pszKind != NULL ? pszKind : "?",
+		pszReason != NULL ? pszReason : "?",
+		ptFrom.m_x, ptFrom.m_y, ptFrom.m_z,
+		ptTo.m_x, ptTo.m_y, ptTo.m_z, szName );
+	fclose( fp );
+}
+
+const char * CWorld::GuardTerrainReason( GUARD_TERRAIN_RESULT eResult )
+{
+	switch ( eResult )
+	{
+	case GUARD_TERRAIN_OUTOFRECT:	return( "outofrect" );
+	case GUARD_TERRAIN_NULLTERRAIN:	return( "terrainnull" );
+	case GUARD_TERRAIN_NOGROUND:	return( "noground" );
+	case GUARD_TERRAIN_ZDELTA:		return( "zdelta" );
+	default:						return( "ok" );
+	}
+}
+
+CWorld::GUARD_TERRAIN_RESULT CWorld::CheckStandableTerrain( const CPointBase & ptDst, const CPointBase & ptFrom, WORD & wBlockFlags, signed char * pzOut, bool fCheckZDelta )
+{
+	wBlockFlags = 0;
+	if ( pzOut != NULL )
+		*pzOut = 0;
+
+	// 1. inside the map rectangle and the legal z band. IsCharValid is IsValid
+	//    plus the outer row/column, which has no neighbour to stand on and is
+	//    where a run packet at the border ends up.
+	if ( ! ptDst.IsValid() || ! ptDst.IsCharValid())
+		return( GUARD_TERRAIN_OUTOFRECT );
+
+	// 2. the tile has map data at all.
+	const CUOMapMeter * pMeter = GetMapMeter( CPointMap( ptDst.m_x, ptDst.m_y, ptDst.m_z ));
+	if ( pMeter == NULL )
+		return( GUARD_TERRAIN_NOGROUND );
+
+	// 3. walk15: the interdungeon void (0x0244) is no longer a hard veto here.
+	//    Bridges and platforms inside dungeons are static tiles laid over the
+	//    void: on Deceit level 2 (5321,602) the map meter is 0x0244 at z=-20 while
+	//    a deck static (tile 1311) sits at z=5 and is perfectly walkable. GetHeight
+	//    already encodes the real verdict further down - with nothing above the
+	//    void it tops z out at UO_SIZE_Z and sets CAN_I_BLOCK (cworldmap.cpp:383),
+	//    with a deck above it that branch is skipped and the deck z comes back -
+	//    so step 4 rejects a bare void and keeps a decked one. The tiledata filler
+	//    (0x0000) stays a hard veto: it carries no UFLAG1_BLOCK at all.
+	if ( pMeter->m_wTerrainIndex == TERRAIN_UNUSED )
+		return( GUARD_TERRAIN_NULLTERRAIN );
+
+	// 4. a floor we can stand on. GetHeight returns -UO_SIZE_Z when neither a
+	//    static nor the terrain set a height, and UO_SIZE_Z for a void tile with
+	//    nothing built over it, so both read as "no ground" here.
+	WORD wBlock = 0;
+	const signed char z = GetHeight( ptDst, wBlock, NULL );
+	if ( z <= UO_SIZE_MIN_Z || z >= UO_SIZE_Z )
+		return( GUARD_TERRAIN_NOGROUND );
+
+	// 5. the same climb limit the walk code already uses: PLAYER_HEIGHT above
+	//    the current z (graymul.h:54, CCharStatus.cpp:714). Walk and run share
+	//    it, a run is only a STATF_Fly flag and never changed the limit.
+	if ( fCheckZDelta && z > ptFrom.m_z + PLAYER_HEIGHT )
+		return( GUARD_TERRAIN_ZDELTA );
+
+	wBlockFlags = wBlock;
+	if ( pzOut != NULL )
+		*pzOut = z;
+	return( GUARD_TERRAIN_OK );
+}
+
+bool GuardTerrainRefuse( CChar * pChar, const CPointBase & ptDst, const char * pszKind, bool fCheckZDelta, const TCHAR * pszMsg )
+{
+	// true = refused, logged, and the char was told (if it is a client).
+	CPointMap ptFrom;
+	if ( pChar != NULL )
+		ptFrom = pChar->GetTopPoint();
+	else
+		ptFrom = CPointMap( ptDst.m_x, ptDst.m_y, ptDst.m_z );
+
+	WORD wBlock = 0;
+	const CWorld::GUARD_TERRAIN_RESULT eResult = g_World.CheckStandableTerrain( ptDst, ptFrom, wBlock, NULL, fCheckZDelta );
+	if ( eResult == CWorld::GUARD_TERRAIN_OK )
+		return( false );
+
+	GuardTerrainLog( pszKind, CWorld::GuardTerrainReason( eResult ), ptFrom, ptDst, pChar );
+	if ( pChar != NULL && pszMsg != NULL )
+		pChar->SysMessage( pszMsg );
+	return( true );
+}
+
+void GuardTerrainGoPlace( CChar * pChar, const TCHAR * pszArgs )
+{
+	// .go / .goplace. The GM is not exempt: a typo used to drop him outside the
+	// world with no way back, and wCan == 0xFFFF had already switched off every
+	// other check.
+	if ( pChar == NULL )
+		return;
+	const CPointMap ptGo = g_World.GetRegionPoint( pszArgs );
+	if ( GuardTerrainRefuse( pChar, ptGo, "go", false, g_szGuardTerrainMsgTele ))
+		return;
+	pChar->Spell_Teleport( ptGo, true, false );
+}
+
+void GuardTerrainRescueChar( CChar * pChar )
+{
+	// Pull a char that is already standing in the black back onto the map. Only
+	// asked from the walk path, and the first test is the cheap one, so a normal
+	// step costs one map block lookup and the ring search never runs.
+	if ( pChar == NULL || ! pChar->IsClient())
+		return;
+
+	const CPointMap ptBad = pChar->GetTopPoint();
+	if ( GuardTerrainTerrainOk( ptBad ))
+		return;
+
+	WORD wBad = 0;
+	if ( g_World.CheckStandableTerrain( ptBad, ptBad, wBad, NULL, false ) == CWorld::GUARD_TERRAIN_OK )
+		return;	// a static platform keeps him up, walking is allowed
+
+	for ( int iRad = 1; iRad <= 12; iRad++ )
+	{
+		for ( int iDir = 0; iDir < DIR_QTY; iDir++ )
+		{
+			CPointMap ptTry = ptBad;
+			ptTry.Move( (DIR_TYPE) iDir, iRad );
+			WORD wTry = 0;
+			signed char zTry = 0;
+			if ( g_World.CheckStandableTerrain( ptTry, ptBad, wTry, &zTry, true ) != CWorld::GUARD_TERRAIN_OK )
+				continue;
+			ptTry.m_z = zTry;
+			if ( ! pChar->MoveTo( ptTry ))
+				continue;
+			GuardTerrainLog( "rescue", "stuck", ptBad, ptTry, pChar );
+			pChar->SysMessage( g_szGuardTerrainMsgRescue );
+			return;
+		}
+	}
+}

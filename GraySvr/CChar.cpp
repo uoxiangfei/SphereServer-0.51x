@@ -2273,7 +2273,8 @@ bool CChar::r_Verb( CScript &s, CTextConsole * pSrc ) // Execute command from sc
 		return TeleportToObj( 0, s.GetArgStr());
 	case CV_GOPLACE:
 do_goplace:
-		Spell_Teleport( g_World.GetRegionPoint( s.GetArgStr()), true, false );
+		// walk14: teleports, or refuses and leaves the GM where he stands.
+		GuardTerrainGoPlace( this, s.GetArgStr());
 		break;
 	case CV_GOSOCK:	// sockid
 		return TeleportToCli( 0, s.GetArgHex());
@@ -4408,6 +4409,12 @@ CRegionBase * CChar::CanMoveWalkTo( CPointBase & ptDst, bool fCheckChars )
 	//  ptDst.m_z = the new z
 	//  NULL = failed to walk here.
 
+	// walk14: before his next step is judged, pull a char that is already stuck
+	// in the black back in. Cheap test per step, the ring search only runs when
+	// the tile really has no terrain.
+	if ( IsClient())
+		GuardTerrainRescueChar( this );
+
 	if ( IsStat( STATF_Freeze | STATF_Stone ) && OnFreezeCheck())
 	{
 		// NPC's would call here.
@@ -4770,6 +4777,13 @@ bool CChar::MoveTo( CPointMap pt )
 	//
 
 	if ( ! pt.IsValid())
+		return false;
+
+	// walk14: final gate for every position write that is not a walk step:
+	// .move/.p (cbase.cpp), script MOVE/MOVETO, MoveNear, ship and plank
+	// landings, MoveToValidSpot. No z delta here, that is the walk rule; a
+	// teleport that lands somewhere legal may change height freely.
+	if ( GuardTerrainRefuse( this, pt, "move", false, NULL ))
 		return false;
 
 	// Safety net: a pet/follower must never be moved onto its master's tile by ANY code path.

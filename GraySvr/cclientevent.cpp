@@ -762,7 +762,14 @@ void CClient::Event_Walking( BYTE rawdir, BYTE count, UINT dwEcho ) // Player mo
 
 		// Are we invis ?
 		m_pChar->CheckRevealOnMove();
-		m_pChar->MoveTo( pt );
+		if ( m_pChar->MoveTo( pt ))
+		{
+			// guard walk (walk15): count the step only once the char really moved.
+			// A step bounced by the terrain guard or a wall never changed the
+			// position, and the client re-sends it in a tight loop - that used to
+			// blow the 10 s budget within ~2 s and read as a speed gear.
+			GuardWalkRate();
+		}
 
 		// Should i update the weather ?
 		if ( fRoof != m_pChar->IsStat( STATF_InDoors ))
@@ -3150,7 +3157,9 @@ bool CClient::xDispatchMsg()
 				return( false );	// enforce mode: not a stock client, kill the connection
 			if ( iGuardWalk == 0 )
 			{
-				GuardWalkRate();	// guard walk D: step rate window
+				// walk15: the step rate window is fed from inside Event_Walking, once
+				// the server has really moved the char. Counting it here fired on
+				// steps the terrain guard bounced back.
 				Event_Walking( m_bin.Walk_v26.m_dir, m_bin.Walk_v26.m_count, m_bin.Walk_v26.m_cryptcode );
 			}
 		}

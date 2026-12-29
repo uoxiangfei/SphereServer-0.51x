@@ -4919,14 +4919,33 @@ public:
 	// World Map stuff.
 
 	signed char GetHeight( const CPointBase & pt, WORD & wBlockFlags, const CRegionBase * pRegion = NULL ); // Height of player who walked to X/Y/OLDZ
+	// walk14: one decision point for "may somebody stand on this point ?".
+	enum GUARD_TERRAIN_RESULT
+	{
+		GUARD_TERRAIN_OK = 0,
+		GUARD_TERRAIN_OUTOFRECT,
+		GUARD_TERRAIN_NULLTERRAIN,
+		GUARD_TERRAIN_NOGROUND,
+		GUARD_TERRAIN_ZDELTA,
+	};
+	GUARD_TERRAIN_RESULT CheckStandableTerrain( const CPointBase & ptDst, const CPointBase & ptFrom, WORD & wBlockFlags, signed char * pzOut, bool fCheckZDelta );
+	static const char * GuardTerrainReason( GUARD_TERRAIN_RESULT eResult );
 	const CGrayMapBlock * GetMapBlock( const CPointMap & pt )
 	{
-		return( pt.GetSector()->GetMapBlock(pt));
+		CSector * pSector = pt.GetSector();
+		if ( pSector == NULL )	// walk14: never dereference this blindly
+			return( NULL );
+		return( pSector->GetMapBlock(pt));
 	}
 	const CUOMapMeter * GetMapMeter( const CPointMap & pt ) const // Height of MAP0.MUL at given coordinates
 	{
-		const CGrayMapBlock * pMapBlock = pt.GetSector()->GetMapBlock(pt);
+		CSector * pSector = pt.GetSector();
+		if ( pSector == NULL )	// walk14
+			return( NULL );
+		const CGrayMapBlock * pMapBlock = pSector->GetMapBlock(pt);
 		ASSERT(pMapBlock);
+		if ( pMapBlock == NULL )	// walk14
+			return( NULL );
 		return( pMapBlock->GetTerrain( UO_BLOCK_OFFSET(pt.m_x), UO_BLOCK_OFFSET(pt.m_y)));
 	}
 	const CGrayMulti * GetMultiItemDefs( ITEMID_TYPE itemid );
@@ -4987,6 +5006,14 @@ public:
 	const TCHAR * GetName() const { return( "World" ); }
 
 } g_World;
+
+// walk14: terrain legality guard, implemented in GraySvr\cworldmap.cpp.
+extern void GuardTerrainLog( const char * pszKind, const char * pszReason, const CPointBase & ptFrom, const CPointBase & ptTo, const CChar * pChar );
+extern bool GuardTerrainRefuse( CChar * pChar, const CPointBase & ptDst, const char * pszKind, bool fCheckZDelta, const TCHAR * pszMsg );
+extern void GuardTerrainGoPlace( CChar * pChar, const TCHAR * pszArgs );
+extern void GuardTerrainRescueChar( CChar * pChar );
+extern const TCHAR g_szGuardTerrainMsgTele[];
+extern const TCHAR g_szGuardTerrainMsgRescue[];
 
 inline int CObjBase::GetTimerDiff() const
 {

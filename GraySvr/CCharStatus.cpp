@@ -693,6 +693,22 @@ CRegionBase * CChar::CheckValidMove( CPointBase & ptDest, WORD * pwBlockFlags ) 
 	//  Fill in the proper ptDest.m_z value for this location. (if walking)
 	//  pwBlockFlags = what is blocking me. (can be null = don't care)
 
+	// walk14: terrain legality, ahead of every flag test below. This runs for a
+	// GM too, whose GetMoveBlockFlags() is 0xFFFF and used to switch the checks
+	// off (line 708). A flyer keeps the old exemption from the climb limit that
+	// line 712 gives CAN_C_FLY; nothing else here is specialised by CAN.
+	{
+		WORD wGuardBlock = 0;
+		const CWorld::GUARD_TERRAIN_RESULT eGuardTerrain = g_World.CheckStandableTerrain( ptDest, GetTopPoint(), wGuardBlock, NULL, ! m_pDef->Can( CAN_C_FLY ) );
+		if ( eGuardTerrain != CWorld::GUARD_TERRAIN_OK )
+		{
+			// clients only: NPC path probing walks over dead tiles all day.
+			if ( IsClient())
+				GuardTerrainLog( "walk", CWorld::GuardTerrainReason( eGuardTerrain ), GetTopPoint(), ptDest, this );
+			return( NULL );
+		}
+	}
+
 	CRegionBase * pArea = ptDest.GetRegion( REGION_TYPE_MULTI | REGION_TYPE_AREA );
 	if ( pArea == NULL ) 
 		return( NULL );

@@ -2591,6 +2591,13 @@ bool CChar::Spell_Teleport( CPointBase ptNew,
 	if ( ! ptNew.IsValid()) 
 		return false;
 
+	// walk14: the destination has to be somewhere a body can stand. This is the
+	// one gate for .go/.tele, recall, gates, the teleport spell, teleporters,
+	// sector teleports and the ship plank, and it runs whatever fCheckAntiMagic
+	// says: every caller that passed false used to skip validation entirely.
+	if ( GuardTerrainRefuse( this, ptNew, "tele", false, g_szGuardTerrainMsgTele ))
+		return( false );
+
 	// A pet/follower must never be teleported onto the master's own tile.
 	// If the requested destination overlaps the master, move it to a free tile around him.
 	if ( ! IsClient() && IsStat( STATF_Pet ))
@@ -2808,6 +2815,11 @@ bool CChar::Spell_Recall( CItem * pRune, bool fGate )
 		SysMessage( "The recall rune is blank." );
 		return( false );
 	}
+	// walk14: a rune marked in the void is refused here, before the gate item is
+	// created on that spot (line 2843 does an item MoveTo) and before we even
+	// reach Spell_Teleport.
+	if ( GuardTerrainRefuse( this, pRune->m_itRune.m_mark_p, "recall", false, g_szGuardTerrainMsgTele ))
+		return( false );
 	if ( pRune->m_type == ITEM_RUNE && pRune->m_itRune.m_Strength <= 0 )
 	{
 		SysMessage( "The recall rune's magic has faded" );

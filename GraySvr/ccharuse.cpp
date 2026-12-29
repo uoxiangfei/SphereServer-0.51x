@@ -308,6 +308,11 @@ void CChar::Use_MoonGate( CItem * pItem )
 		}
 	}
 
+	// walk14: a gate or telepad whose destination is dead refuses before the
+	// jump instead of dropping the char into the void.
+	if ( GuardTerrainRefuse( this, ptTeleport, "portal", false, g_szGuardTerrainMsgTele ))
+		return;
+
 	// Teleport me. and take a step.
 	Spell_Teleport( ptTeleport, true,
 		(pItem->IsTimerSet())?true:false,

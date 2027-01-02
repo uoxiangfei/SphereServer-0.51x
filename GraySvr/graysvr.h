@@ -493,6 +493,20 @@ public:
 // normal. Only a client that keeps echoing 0 (walking far faster than the server refills one
 // key per tick) falls through to the cheat path.
 #define GUARD_WALK_ZERO_SLACK 10
+// guardfix1: a zero echo is a STARVED client (its own 5 slot stack ran dry), not a forged
+// key. A cheat tool sends a wrong NON-ZERO key instead. Mixed into one miss counter, a
+// network hiccup looked exactly like a speed hack - and one such hiccup cost an ip a 30
+// minute ban. Zero echoes now pass the step through and are left to the 10 s speed window
+// (GUARDWALKMAX), which counts real moves and cannot be faked. Only a wrong non-zero key
+// still counts as a miss. Threshold is a config key, default below.
+#define GUARD_WALK_MISS_LIMIT 20
+// guardfix2: the server used to hand out one key per select() round, so any main loop
+// stall stopped the refill and the client could never recover. Refill on REAL time instead:
+// one key per 200 ms = 5 steps/s = stock run speed, independent of loop jitter.
+#define GUARD_WALK_KEY_MS 200
+// guardfix3: if the key channel stays blocked this long, re-prime the stack and resync with
+// the client. Safety net, roughly 6 walk steps worth of time.
+#define GUARD_WALK_RESYNC_MS 3000
 	virtual void SetTimeout( int iDelayInTicks );
 	bool IsTimerSet() const
 	{
@@ -1121,6 +1135,10 @@ private:
 	int		m_iGuardWalkSteps;		// steps counted inside the current speed window
 	int		m_iGuardWalkOver;		// speed windows that already exceeded the limit
 	DWORD	m_dwGuardWalkLast;		// world time of the last walk step (active span end point)
+	// guardfix: real time key refill + starve bookkeeping (see GUARD_WALK_KEY_MS)
+	DWORD	m_dwGuardWalkKeyTick;	// GetTickCount of the last key refill, 0 = not started
+	DWORD	m_dwGuardWalkBlkTick;	// GetTickCount when the refill got blocked, 0 = not blocked
+	int		m_iGuardWalkStarve;		// zero echos seen on this connection (log only, never punishes)
 
 	CAccount * m_pAccount;		// The account name. we logged in on
 public:
@@ -1513,6 +1531,7 @@ public:
 	void addChatSystemMessage(CHATMSG_TYPE iType, const TCHAR * pszName1 = NULL, const TCHAR * pszName2 = NULL, const char * pszLang = NULL);
 
 	bool addWalkCode( EXTDATA_TYPE iType, int iQty );
+	void GuardWalkRefill();	// guardfix: hand out fastwalk keys on real time, not per loop round.
 
 	// Test what I can do
 	CAccount * GetAccount() const
@@ -5747,6 +5766,7 @@ public:
 	int	 m_iGuardWalkCode;		// "GUARDWALKCODE" 0=off 1=warn(log only) 2=enforce
 	int	 m_iGuardWalkMax;		// "GUARDWALKMAX" max steps per 10 s window (speed gear limit)
 	int	 m_iGuardWalkAct;		// "GUARDWALKACT" enforce action 1=msg 2=jail 3=kick 4=ban ip
+	int	 m_iGuardWalkMissLimit;	// "GUARDWALKMISSLIMIT" wrong non-zero keys in a row before the connection is killed
 
 	// in-memory guard ban table: once an ip is rejected by the guard it is dropped
 	// at accept() time without touching the client data or writing any log line.
@@ -5756,6 +5776,7 @@ public:
 		DWORD m_dwIP;
 		DWORD m_dwBanUntil;		// world time when the ban expires, 0 = not banned
 		DWORD m_dwLastLog;		// world time of the last guard log line
+		DWORD m_dwLastDeny;		// guardfix4: world time of the last deny (for counter decay)
 		int   m_iDenyQty;		// how many times the guard rejected this ip
 	};
 	CGuardNetRec m_GuardNet[GUARD_NET_MAX];

@@ -1005,6 +1005,7 @@ CServer::CServer() : CServRef( GRAY_TITLE, SOCKET_LOCAL_ADDRESS )
 	m_iGuardWalkCode = 0;	// "GUARDWALKCODE" 0=off 1=warn 2=enforce
 	m_iGuardWalkMax = 105;	// "GUARDWALKMAX" steps per 10 s window. stock run = 100, no gear allowed at all
 	m_iGuardWalkAct = 1;	// "GUARDWALKACT" 1=msg 2=jail 3=kick 4=ban ip
+	m_iGuardWalkMissLimit = 20;	// "GUARDWALKMISSLIMIT" forged (non-zero, unknown) keys in a row before the kick
 	memset( m_GuardNet, 0, sizeof( m_GuardNet ));	// guard deny ban table
 	m_iCriminalTimer = 3*60*TICK_PER_SEC;
 	m_iHitpointPercentOnRez = 10;
@@ -1609,8 +1610,20 @@ bool CServer::GuardOnDeny( DWORD dwIP )
 		m_GuardNet[i].m_dwIP = dwIP;
 		m_GuardNet[i].m_dwBanUntil = 0;
 		m_GuardNet[i].m_dwLastLog = 0;
+		m_GuardNet[i].m_dwLastDeny = 0;
 		m_GuardNet[i].m_iDenyQty = 0;
 	}
+
+	// guardfix4: the deny counter used to live forever. 223.91.137.168 reached the limit on
+	// 12/30 and from then on a single new deny re-banned it for 30 minutes, so "kick" never
+	// really let the player back in. Decay the counter when there has been nothing to report
+	// for a while, and reset it every time a ban is actually served.
+	if ( m_GuardNet[i].m_dwLastDeny &&
+		( dwNow - m_GuardNet[i].m_dwLastDeny ) > ( 30 * 60 * TICK_PER_SEC ))
+	{
+		m_GuardNet[i].m_iDenyQty /= 2;
+	}
+	m_GuardNet[i].m_dwLastDeny = dwNow;
 
 	m_GuardNet[i].m_iDenyQty ++;
 
@@ -1625,6 +1638,7 @@ bool CServer::GuardOnDeny( DWORD dwIP )
 	addrBan.s_addr = dwIP;
 	g_Log.Event( LOGM_CLIENTS_LOG | LOGL_ERROR, "GUARD-BAN %s denies=%d for %d min (further connections are dropped silently)\n",
 		inet_ntoa( addrBan ), m_GuardNet[i].m_iDenyQty, m_iGuardBanTime );
+	m_GuardNet[i].m_iDenyQty = 0;	// guardfix4: already punished, start over
 	return( true );
 }
 
@@ -1735,6 +1749,7 @@ enum SC_TYPE
 	SC_GUARDWALKACT,
 	SC_GUARDWALKCODE,
 	SC_GUARDWALKMAX,
+	SC_GUARDWALKMISSLIMIT,
 	SC_GUESTS,
 	SC_HEARALL,
 	SC_HELPINGCRIMINALSISACRIME,	// m_fHelpingCriminalsIsACrime
@@ -1841,6 +1856,7 @@ const TCHAR * CServer::sm_KeyTable[SC_QTY] =
 	"GUARDWALKACT",
 	"GUARDWALKCODE",
 	"GUARDWALKMAX",
+	"GUARDWALKMISSLIMIT",
 	"GUESTS",
 	"HEARALL",
 	"HELPINGCRIMINALSISACRIME",	// m_fHelpingCriminalsIsACrime
@@ -2041,6 +2057,15 @@ bool CServer::r_LoadVal( CScript &s )
 			m_iGuardWalkAct = 1;
 		if ( m_iGuardWalkAct > 4 )
 			m_iGuardWalkAct = 4;
+		break;
+	case SC_GUARDWALKMISSLIMIT:
+		// guardfix1: how many forged (non-zero, unknown) keys in a row before the connection is
+		// killed. A zero echo no longer walks this path, so the value can stay low.
+		m_iGuardWalkMissLimit = s.GetArgVal();
+		if ( m_iGuardWalkMissLimit < 5 )
+			m_iGuardWalkMissLimit = 5;
+		if ( m_iGuardWalkMissLimit > 500 )
+			m_iGuardWalkMissLimit = 500;
 		break;
 	case SC_GUARDLINGER:
 		m_iGuardLingerTime = s.GetArgVal() * 60 * TICK_PER_SEC;
@@ -2451,6 +2476,9 @@ do_freeserver:
 		break;
 	case SC_GUARDWALKACT:
 		sVal.FormatVal( m_iGuardWalkAct );
+		break;
+	case SC_GUARDWALKMISSLIMIT:
+		sVal.FormatVal( m_iGuardWalkMissLimit );
 		break;
 	case SC_GUARDLINGER:
 		sVal.FormatVal( m_iGuardLingerTime / (60*TICK_PER_SEC));
@@ -3137,8 +3165,9 @@ void CServer::SocketsReceive() // Check for messages from the clients
 
 		// On a timer allow the client to walk.
 		// catch up with real time !
-		// while ( time blah blah )
-		pClient->addWalkCode( EXTDATA_WalkCode_Add, 1 );
+		// guardfix2: GuardWalkRefill() hands out keys on real time (one per GUARD_WALK_KEY_MS),
+		// so a main loop stall can no longer starve the client side key stack.
+		pClient->GuardWalkRefill();
 	}
 
 	// Any new connections ? what if there are several ???

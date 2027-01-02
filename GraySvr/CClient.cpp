@@ -49,6 +49,9 @@ CClient::CClient( SOCKET client ) : CGSocket( client )
 	m_iGuardWalkSteps = 0;
 	m_iGuardWalkOver = 0;
 	m_dwGuardWalkLast = 0;	// guard walk: tick of the last counted step
+	m_dwGuardWalkKeyTick = 0;	// guardfix: real time key refill clock
+	m_dwGuardWalkBlkTick = 0;	// guardfix: when the refill got blocked (0 = not blocked)
+	m_iGuardWalkStarve = 0;		// guardfix: zero echos on this connection (log only)
 
 	m_LastPick = 0;
 

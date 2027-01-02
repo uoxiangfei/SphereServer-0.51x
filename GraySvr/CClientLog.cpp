@@ -270,8 +270,14 @@ void CClient::GuardWalkBadPacket( const char * pszWhy )
 	_GuardWalkLogLine( szLine );
 	g_Log.Event( LOGL_EVENT, "%s\n", szLine );
 
-	if ( g_Serv.m_iGuardWalkCode >= 2 && dwIP )
-		g_Serv.GuardOnDeny( dwIP );
+	if ( g_Serv.m_iGuardWalkCode >= 2 )
+	{
+		// guardfix1: a malformed walk packet feeds the ban table only when the admin really
+		// picked the ban action. With GUARDWALKACT=3 the caller just closes the connection,
+		// which is what "kick" is supposed to mean.
+		if ( dwIP && g_Serv.m_iGuardWalkAct == 4 )
+			g_Serv.GuardOnDeny( dwIP );
+	}
 }
 
 // ===== guard walk C: fastwalk key echo =====
@@ -318,9 +324,29 @@ int CClient::GuardWalkCheck( UINT dwEcho )
 	// faster than the server refills one key per tick).
 	if ( dwRawEcho == 0 )
 	{
-		m_Walk_InvalidEchos = 0;
-		if ( ++m_iGuardWalkZero <= GUARD_WALK_ZERO_SLACK )
-			return( 0 );
+		// guardfix1: a zero echo means the client side key stack is empty, which is exactly
+		// what a network stall / burst produces. It is NOT a forged key, so it must not be
+		// counted as a miss and it must not shut the key channel. Let the step flow and leave
+		// the verdict to the 10 s speed window (GUARDWALKMAX), which counts real moves in
+		// Event_Walking and cannot be lied about by the client.
+		m_Walk_InvalidEchos = -1;	// keep the refill open, otherwise the pair deadlocks
+		m_iGuardWalkZero++;
+		m_iGuardWalkStarve++;
+		m_dwGuardWalkBlkTick = 0;
+
+		if ( m_iGuardWalkStarve == 1 || ( m_iGuardWalkStarve % 50 ) == 0 )
+		{
+			char szStarvePeer[64];
+			DWORD dwStarveIP = 0;
+			_GuardWalkPeer( this, szStarvePeer, &dwStarveIP );
+			char szStarve[340];
+			sprintf( szStarve, "GUARD-WALK-STARVE peer=%s qty=%d zero=%d starve=%d seen=%d mode=%d act=pass",
+				szStarvePeer, m_Walk_CodeQty, m_iGuardWalkZero, m_iGuardWalkStarve,
+				m_iGuardWalkSeen, g_Serv.m_iGuardWalkCode );
+			_GuardWalkLogLine( szStarve );
+			g_Log.Event( LOGL_EVENT, "%s\n", szStarve );
+		}
+		return( 0 );
 	}
 	else
 	{
@@ -378,9 +404,17 @@ int CClient::GuardWalkCheck( UINT dwEcho )
 
 	addPlayerWalkCancel();	// snap the client back to its real position
 
-	if ( m_iGuardWalkMiss >= 5 )	// 5 bad keys in a row: not a stock client
+	// guardfix1: only a wrong NON-ZERO key reaches this point (a starved client sends 0 and
+	// returns above). Kick at the configured threshold, and feed the ban table only when the
+	// admin really asked for the ban action - GUARDWALKACT=3 must mean kick, so the player can
+	// reconnect right away instead of sitting out a 30 minute ip ban.
+	int iMissLimit = g_Serv.m_iGuardWalkMissLimit;
+	if ( iMissLimit <= 0 )
+		iMissLimit = GUARD_WALK_MISS_LIMIT;
+
+	if ( m_iGuardWalkMiss >= iMissLimit )	// that many forged keys in a row: not a stock client
 	{
-		if ( dwIP )
+		if ( dwIP && g_Serv.m_iGuardWalkAct == 4 )
 			g_Serv.GuardOnDeny( dwIP );
 		return( 2 );
 	}
@@ -416,6 +450,50 @@ void CClient::GuardWalkPenalty( DWORD dwIP )
 	default:
 		break;			// 1 = system message only
 	}
+}
+
+// ===== guard walk F: key refill on real time =====
+// guardfix2: the old code handed out one key per select() round. Any main loop stall (world
+// save, leak scan, garbage collect) silently stopped the refill, the client side 5 slot stack
+// ran dry and both sides ended up waiting on each other - that deadlock is what banned
+// 223.91.137.168 for 30 minutes on 2027-01-01 23:49. Refill on real time instead, so the
+// budget only depends on how long the player has really been walking.
+void CClient::GuardWalkRefill()
+{
+	if ( ! g_Serv.m_iClientGuard || g_Serv.m_iGuardWalkCode <= 0 )
+		return;
+	if ( m_Crypt.GetClientVersion() < 12600 || m_pChar == NULL )
+		return;
+
+	DWORD dwNow = GetTickCount();
+
+	// guardfix17: m_Walk_CodeQty < 0 means the stack is not primed yet (startup, or right
+	// after a GUARD-WALK-RESYNC). addWalkCode(Add,1) would index m_Walk_LIFO[-1] in that
+	// state and scribble over the neighbouring members - that is what produced the burst of
+	// "Unhandled Exception" in the main loop between 13:55 and 13:57 on 2027-01-02.
+	// The prime is owned by the next walk packet (GuardWalkCheck), so just wait for it.
+	if ( m_Walk_CodeQty < 0 )
+	{
+		m_dwGuardWalkKeyTick = dwNow;
+		return;
+	}
+
+	if ( m_Walk_CodeQty >= GUARD_WALK_KEYS )
+	{
+		m_dwGuardWalkKeyTick = dwNow;	// stack already full: restart the interval
+		return;
+	}
+
+	if ( ! m_dwGuardWalkKeyTick )
+	{
+		m_dwGuardWalkKeyTick = dwNow;
+		return;
+	}
+	if (( dwNow - m_dwGuardWalkKeyTick ) < GUARD_WALK_KEY_MS )
+		return;
+
+	m_dwGuardWalkKeyTick = dwNow;
+	addWalkCode( EXTDATA_WalkCode_Add, 1 );
 }
 
 // ===== guard walk D: step rate window (speed hack / speed gear) =====

@@ -2992,7 +2992,31 @@ bool CClient::addWalkCode( EXTDATA_TYPE iType, int iCodes )
 	if ( iType == 2 )
 	{
 		if ( m_Walk_InvalidEchos >= 0 )
+		{
+			// guardfix3: never shut the key channel for good. If it has been blocked this
+			// long the peer is not coming back on its own, so re-prime the stack and let the
+			// next walk packet resync both sides instead of hanging until the socket dies.
+			DWORD dwNow = GetTickCount();
+			if ( ! m_dwGuardWalkBlkTick )
+			{
+				m_dwGuardWalkBlkTick = dwNow;
+			}
+			else if (( dwNow - m_dwGuardWalkBlkTick ) >= GUARD_WALK_RESYNC_MS )
+			{
+				m_Walk_CodeQty = -1;			// force a fresh prime on the next walk packet
+				m_Walk_InvalidEchos = -1;
+				m_iGuardWalkMiss = 0;
+				m_iGuardWalkZero = 0;
+				m_dwGuardWalkBlkTick = 0;
+				g_Log.Event( LOGL_EVENT, "%x:GUARD-WALK-RESYNC key stack re-primed\n", GetSocket());
+			}
 			return false;					// they are stuck til they give a valid echo!
+		}
+		m_dwGuardWalkBlkTick = 0;
+		// guardfix17: never let a timer add run against an unprimed stack, otherwise the
+		// write below lands on m_Walk_LIFO[-1].
+		if ( m_Walk_CodeQty < 0 )
+			return false;
 		// On a timer tick call this.
 		// guard walk: stop at the depth the client can actually hold (5 slots).
 		if ( m_Walk_CodeQty >= GUARD_WALK_KEYS )	// They are appearently not moving fast.

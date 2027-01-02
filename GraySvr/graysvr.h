@@ -3929,8 +3929,12 @@ public:
 	bool IsRespawned() const
 	{
 		// Can be resurrected later.
+		// Spawner-owned NPCs (ISPAWNED memory) must always be deleted on death so
+		// the spawn item re-creates a fresh NPC with full equipment (even if the
+		// cached STATF_Spawned flag is missing after save/load).
 		return( m_pPlayer ||
-			( m_Home.IsValid() && ! IsStat( STATF_Spawned|STATF_Conjured|STATF_Pet )));
+			( m_Home.IsValid() && ! IsStat( STATF_Spawned|STATF_Conjured|STATF_Pet )
+				&& Memory_FindTypes( MEMORY_ISPAWNED ) == NULL ));
 	}
 	bool IsHuman() const
 	{
